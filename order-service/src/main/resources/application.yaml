@@ -1,0 +1,27 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: order-service
+  thread:
+    virtual:
+      enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        format_sql: true
+    show-sql: false
+    open-in-view: false
+
+outbox:
+  event:
+    scheduler:
+      max-retries: 5
+      delay-ms: 5000
+      max-limit-size: 100
+
+
+

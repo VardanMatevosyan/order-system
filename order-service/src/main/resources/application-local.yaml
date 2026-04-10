@@ -1,0 +1,38 @@
+kafka:
+  topic:
+    env-prefix: local
+  bootstrap-servers: localhost:9094
+  consumer:
+    group-id: order-service-group
+
+spring:
+  kafka:
+    auto:
+      create-topics: true
+  datasource:
+    driver-class-name: org.postgresql.Driver
+    password: postgres
+    username: postgres
+    url: jdbc:postgresql://localhost:5432/orders?serverTimezone=UTC&stringtype=unspecified
+    schema: orders
+
+  jpa:
+    show-sql: true
+    open-in-view: false
+    hibernate:
+      naming:
+        physical-strategy: org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl
+        ddl-auto: none
+
+flyway:
+  baseline-on-migration: true
+  baseline-version: 1.0
+  schemas: orders
+  default-schema: orders
+  locations: classpath:/db/migration
+  url: jdbc:postgresql://localhost:5432/orders?serverTimezone=UTC&stringtype=unspecified
+  user: postgres
+  password: postgres
+
+
+

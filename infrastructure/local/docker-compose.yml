@@ -1,0 +1,186 @@
+# ================================================================
+# docker-compose.yml
+# Local dev stack: Kafka (KRaft) + PostgreSQL + Kafka UI
+#
+# Usage:
+#   docker-compose up -d
+#   Kafka UI → http://localhost:8088
+#   PostgreSQL → localhost:5432
+#   PostgreSQL UI → http://localhost:5050 (email: v@m.com, password: postgres)
+#   Kafka broker → localhost:9094
+# ================================================================
+
+services:
+
+  # KAFKA
+  kafka:
+    image: apache/kafka:latest
+    container_name: kafka_kraft
+    hostname: kafka
+    ports:
+      - "9094:9094"     # external access from host / Spring Boot app
+    environment:
+      # KRaft: combined broker + controller in one node (fine for local dev)
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+
+      # Listeners:
+      #   PLAINTEXT  — internal container-to-container communication
+      #   CONTROLLER — KRaft controller (internal only)
+      #   EXTERNAL   — host machine access (Spring Boot app connects here)
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+
+      # Single-node local settings (replication factor = 1)
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
+      KAFKA_MIN_INSYNC_REPLICAS: 1
+
+      # Log retention — keep it short locally to save disk
+      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_LOG_RETENTION_BYTES: 1073741824    # 1 GB
+      KAFKA_LOG_SEGMENT_BYTES: 104857600       # 100 MB
+
+      # Topic auto-creation allowed locally (disabled in prod)
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: [ "CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1" ]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - ordering-network
+
+  # KAFKA UI
+  # Visual interface to browse topics, messages, consumer groups
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui
+    ports:
+      - "8088:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_READONLY: "false"
+      # Auth for UI (optional but good practice even locally)
+      AUTH_TYPE: "LOGIN_FORM"
+      SPRING_SECURITY_USER_NAME: admin
+      SPRING_SECURITY_USER_PASSWORD: admin
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks:
+      - ordering-network
+
+  # POSTGRESQL
+  postgres:
+    image: postgres:18.0-alpine
+    container_name: postgres_orders
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_HOST_AUTH_METHOD: trust
+      # Performance tuning for local dev
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=100"
+      - "-c"
+      - "shared_buffers=256MB"
+      - "-c"
+      - "log_statement=all"           # log all SQL locally — very useful for debugging
+      - "-c"
+      - "log_duration=on"
+    volumes:
+      - postgres-data-18:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres -d orders" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ordering-network
+
+  pgadmin:
+    container_name: pgadmin4_prstgres_orders
+    image: dpage/pgadmin4:latest
+    ports:
+      - 5050:80
+    environment:
+      PGADMIN_DEFAULT_EMAIL: v@m.com
+      PGADMIN_DEFAULT_PASSWORD: postgres
+    volumes:
+      - pgadmin-data:/var/lib/pgadmin
+    depends_on:
+      - postgres
+    networks:
+      - ordering-network
+
+  # KAFKA TOPIC INITIALIZER
+  # Creates required topics on startup so app doesn't need auto-create
+  kafka-init:
+    image: apache/kafka:latest
+    container_name: kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: [ "/bin/bash", "-c" ]
+    command:
+      - |
+        echo "Topics created:"
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9094 --list
+    networks:
+      - ordering-network
+    restart: on-failure
+
+#  order-service:
+#    container_name: order-service
+#    volumes:
+#      - /home/vardan/IT/personal/projects/saga/order-system/order-service/build/classes:/app/application/BOOT-INF/classes
+#      - /home/vardan/IT/personal/projects/saga/order-system/order-service/build/resources:/app/application/BOOT-INF/resources
+#    build:
+#      context: ../../order-service
+#      dockerfile: Dockerfile
+#    depends_on:
+#      kafka:
+#        condition: service_healthy
+#      postgres:
+#        condition: service_healthy
+#    ports:
+#      - "8081:8081"
+#    environment:
+#        SPRING_PROFILES_ACTIVE: local
+#        SPRING_DEVTOOLS_RESTART_ADDITIONAL_PATHS: /src/main/java
+#        SPRING_DEVTOOLS_RESTART_POLL_INTERVAL: 2s
+#        SPRING_DEVTOOLS_RESTART_QUIET_PERIOD: 1s
+#    networks:
+#      - ordering-network
+#    restart: on-failure
+
+# VOLUMES
+volumes:
+  kafka-data:
+    driver: local
+  postgres-data-18:
+    driver: local
+  pgadmin-data:
+    driver: local
+
+# NETWORKS
+networks:
+  ordering-network:
+    driver: bridge
